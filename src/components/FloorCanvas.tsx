@@ -11,6 +11,10 @@ interface FloorCanvasProps {
   selectedPlank: Plank | null;
   onSelectPlank: (plank: Plank | null) => void;
   onVertexDrag?: (index: number, x: number, y: number) => void;
+  selectedVertexIndex: number | null;
+  setSelectedVertexIndex: (idx: number | null) => void;
+  selectedWallIndex: number | null;
+  setSelectedWallIndex: (idx: number | null) => void;
   stageRef?: React.RefObject<any>;
 }
 
@@ -21,6 +25,10 @@ export const FloorCanvas: React.FC<FloorCanvasProps> = ({
   selectedPlank,
   onSelectPlank,
   onVertexDrag,
+  selectedVertexIndex,
+  setSelectedVertexIndex,
+  selectedWallIndex,
+  setSelectedWallIndex,
   stageRef,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -28,6 +36,7 @@ export const FloorCanvas: React.FC<FloorCanvasProps> = ({
   const [scale, setScale] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [hoveredPlankId, setHoveredPlankId] = useState<string | null>(null);
+  const [hoveredWallIndex, setHoveredWallIndex] = useState<number | null>(null);
 
   // Auto-resize stage to container
   useEffect(() => {
@@ -229,47 +238,111 @@ export const FloorCanvas: React.FC<FloorCanvasProps> = ({
             );
           })}
 
-          {/* Render Room Boundaries */}
-          <Line
-            points={getFlatPoints(room.vertices)}
-            closed
-            stroke="#10b981" // Emerald-500
-            strokeWidth={3 / scale}
-            fill="transparent"
-            listening={false}
-          />
+          {/* Render Room Wall Segments */}
+          {room.vertices.slice(0, -1).map((vertex, idx) => {
+            const nextVertex = room.vertices[idx + 1];
+            if (!nextVertex) return null;
+            const isSelected = selectedWallIndex === idx;
+            const isHovered = hoveredWallIndex === idx;
+
+            let strokeColor = "#10b981"; // Emerald-500
+            let strokeWidth = 3 / scale;
+
+            if (isSelected) {
+              strokeColor = "#3b82f6"; // Blue-500 (highlight)
+              strokeWidth = 6 / scale;
+            } else if (isHovered) {
+              strokeColor = "#2563eb"; // Blue-600
+              strokeWidth = 4.5 / scale;
+            }
+
+            return (
+              <Line
+                key={`wall-${idx}`}
+                points={[vertex[0], vertex[1], nextVertex[0], nextVertex[1]]}
+                stroke={strokeColor}
+                strokeWidth={strokeWidth}
+                hitStrokeWidth={Math.max(15 / scale, 15)} // large click zone
+                onMouseEnter={(e) => {
+                  setHoveredWallIndex(idx);
+                  const stage = e.target.getStage();
+                  if (stage) stage.container().style.cursor = "pointer";
+                }}
+                onMouseLeave={(e) => {
+                  setHoveredWallIndex(null);
+                  const stage = e.target.getStage();
+                  if (stage) stage.container().style.cursor = "grab";
+                }}
+                onClick={(e) => {
+                  e.cancelBubble = true;
+                  setSelectedWallIndex(idx);
+                }}
+                onTap={(e) => {
+                  e.cancelBubble = true;
+                  setSelectedWallIndex(idx);
+                }}
+              />
+            );
+          })}
 
           {/* Render Room Handles (Draggable circles in custom mode) */}
-          {roomType === "custom" && onVertexDrag && (
+          {roomType === "custom" && (
             <Group>
-              {room.vertices.slice(0, -1).map((vertex, idx) => (
-                <Circle
-                  key={`handle-${idx}`}
-                  x={vertex[0]}
-                  y={vertex[1]}
-                  radius={12 / scale}
-                  fill="#ffffff"
-                  stroke="#10b981"
-                  strokeWidth={3 / scale}
-                  draggable
-                  onDragMove={(e) => {
-                    e.cancelBubble = true;
-                    const node = e.target;
-                    onVertexDrag(idx, node.x(), node.y());
-                  }}
-                  onDragEnd={(e) => {
-                    e.cancelBubble = true;
-                  }}
-                  onMouseEnter={(e) => {
-                    const stage = e.target.getStage();
-                    if (stage) stage.container().style.cursor = "pointer";
-                  }}
-                  onMouseLeave={(e) => {
-                    const stage = e.target.getStage();
-                    if (stage) stage.container().style.cursor = "grab";
-                  }}
-                />
-              ))}
+              {room.vertices.slice(0, -1).map((vertex, idx) => {
+                const isSelected = selectedVertexIndex === idx;
+                
+                let radius = 10 / scale;
+                let fill = "#ffffff";
+                let strokeColor = "#10b981"; // Emerald-500
+                let strokeWidth = 3 / scale;
+
+                if (isSelected) {
+                  radius = 14 / scale;
+                  fill = "#3b82f6"; // Blue-500
+                  strokeColor = "#ffffff";
+                  strokeWidth = 3 / scale;
+                }
+
+                return (
+                  <Circle
+                    key={`handle-${idx}`}
+                    x={vertex[0]}
+                    y={vertex[1]}
+                    radius={radius}
+                    fill={fill}
+                    stroke={strokeColor}
+                    strokeWidth={strokeWidth}
+                    draggable
+                    onDragStart={(e) => {
+                      setSelectedVertexIndex(idx);
+                    }}
+                    onDragMove={(e) => {
+                      e.cancelBubble = true;
+                      const node = e.target;
+                      onVertexDrag?.(idx, node.x(), node.y());
+                    }}
+                    onDragEnd={(e) => {
+                      e.cancelBubble = true;
+                    }}
+                    onClick={(e) => {
+                      e.cancelBubble = true;
+                      setSelectedVertexIndex(idx);
+                    }}
+                    onTap={(e) => {
+                      e.cancelBubble = true;
+                      setSelectedVertexIndex(idx);
+                    }}
+                    onMouseEnter={(e) => {
+                      const stage = e.target.getStage();
+                      if (stage) stage.container().style.cursor = "pointer";
+                    }}
+                    onMouseLeave={(e) => {
+                      const stage = e.target.getStage();
+                      if (stage) stage.container().style.cursor = "grab";
+                    }}
+                  />
+                );
+              })}
             </Group>
           )}
         </Layer>

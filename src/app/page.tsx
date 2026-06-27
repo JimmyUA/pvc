@@ -53,6 +53,9 @@ export default function Home() {
   // 3. UI Interaction State
   const [selectedPlank, setSelectedPlank] = useState<Plank | null>(null);
   const [isExportingPDF, setIsExportingPDF] = useState(false);
+  const [selectedVertexIndex, setSelectedVertexIndex] = useState<number | null>(null);
+  const [selectedWallIndex, setSelectedWallIndex] = useState<number | null>(null);
+  const [customEditMode, setCustomEditMode] = useState<"walls" | "vertices">("walls");
 
   // Stage Ref for PDF capture
   const stageRef = useRef<any>(null);
@@ -130,12 +133,12 @@ export default function Home() {
     }
   }, [planks, selectedPlank]);
 
-  // Handle room vertex dragging directly on the canvas
-  const handleVertexDrag = (index: number, x: number, y: number) => {
+  // Handle room vertex change (manual inputs or drag)
+  const handleVertexChange = (index: number, x: number, y: number) => {
     const newVertices = [...room.vertices];
     newVertices[index] = [Math.round(x), Math.round(y)];
-
-    // Sync closing point
+    
+    // If we modify the first vertex, make sure the last vertex matches to keep the polygon closed
     if (index === 0) {
       newVertices[newVertices.length - 1] = [Math.round(x), Math.round(y)];
     } else if (index === newVertices.length - 1) {
@@ -143,6 +146,109 @@ export default function Home() {
     }
 
     setRoom(createRoom(newVertices));
+  };
+
+  const handleVertexDrag = (index: number, x: number, y: number) => {
+    handleVertexChange(index, x, y);
+    setSelectedVertexIndex(index);
+    setSelectedWallIndex(null);
+    setSelectedPlank(null);
+    setCustomEditMode("vertices");
+  };
+
+  const handleWallLengthChange = (wallIdx: number, newLength: number) => {
+    if (newLength <= 0) return;
+    
+    const newVertices = [...room.vertices];
+    const N = newVertices.length;
+    
+    const pCurrent = newVertices[wallIdx];
+    const pNext = newVertices[wallIdx + 1];
+    
+    const dx = pNext[0] - pCurrent[0];
+    const dy = pNext[1] - pCurrent[1];
+    const len = Math.sqrt(dx * dx + dy * dy);
+    
+    if (len < 1e-3) return;
+    
+    const ux = dx / len;
+    const uy = dy / len;
+    
+    const deltaLen = newLength - len;
+    const shiftX = deltaLen * ux;
+    const shiftY = deltaLen * uy;
+    
+    const lastMovableIdx = N - 2;
+    
+    if (wallIdx < N - 2) {
+      for (let i = wallIdx + 1; i <= lastMovableIdx; i++) {
+        newVertices[i] = [
+          Math.round(newVertices[i][0] + shiftX),
+          Math.round(newVertices[i][1] + shiftY)
+        ];
+      }
+      newVertices[N - 1] = [...newVertices[0]];
+    } else {
+      newVertices[wallIdx] = [
+        Math.round(newVertices[wallIdx][0] - shiftX),
+        Math.round(newVertices[wallIdx][1] - shiftY)
+      ];
+    }
+    
+    setRoom(createRoom(newVertices));
+  };
+
+  const addVertex = () => {
+    const newVertices = [...room.vertices];
+    const closedIndex = newVertices.length - 1;
+    const basePoint = newVertices[closedIndex - 1];
+    const newPoint: Point = [basePoint[0] + 500, basePoint[1] + 500];
+
+    newVertices.splice(closedIndex, 0, newPoint);
+    setRoom(createRoom(newVertices));
+    
+    // Select the newly added vertex
+    setSelectedVertexIndex(closedIndex);
+    setSelectedWallIndex(null);
+    setSelectedPlank(null);
+    setCustomEditMode("vertices");
+  };
+
+  const deleteVertex = (index: number) => {
+    if (room.vertices.length <= 4) {
+      alert("Een kamer moet minimaal 3 hoeken hebben (4 punten inclusief sluiting).");
+      return;
+    }
+    const newVertices = [...room.vertices];
+    newVertices.splice(index, 1);
+    
+    if (index === 0) {
+      newVertices[newVertices.length - 1] = [...newVertices[0]];
+    }
+
+    setRoom(createRoom(newVertices));
+    if (selectedVertexIndex === index) {
+      setSelectedVertexIndex(null);
+    } else if (selectedVertexIndex !== null && selectedVertexIndex > index) {
+      setSelectedVertexIndex(selectedVertexIndex - 1);
+    }
+  };
+
+  const handleRectWidthChange = (val: number) => {
+    setRectWidth(val);
+    const newRoom = createRectangularRoom(val, rectHeight);
+    setRoom(newRoom);
+    
+    // Update active highlight if needed
+    if (selectedWallIndex !== null) {
+      // Re-trigger layout optimization
+    }
+  };
+
+  const handleRectHeightChange = (val: number) => {
+    setRectHeight(val);
+    const newRoom = createRectangularRoom(rectWidth, val);
+    setRoom(newRoom);
   };
 
   // PDF Generation Function
@@ -364,6 +470,19 @@ export default function Home() {
             setRectWidth={setRectWidth}
             rectHeight={rectHeight}
             setRectHeight={setRectHeight}
+            selectedVertexIndex={selectedVertexIndex}
+            setSelectedVertexIndex={setSelectedVertexIndex}
+            selectedWallIndex={selectedWallIndex}
+            setSelectedWallIndex={setSelectedWallIndex}
+            customEditMode={customEditMode}
+            setCustomEditMode={setCustomEditMode}
+            handleVertexChange={handleVertexChange}
+            handleWallLengthChange={handleWallLengthChange}
+            addVertex={addVertex}
+            deleteVertex={deleteVertex}
+            handleRectWidthChange={handleRectWidthChange}
+            handleRectHeightChange={handleRectHeightChange}
+            setSelectedPlank={setSelectedPlank}
           />
 
           {/* Flooring configuration card */}
@@ -459,12 +578,36 @@ export default function Home() {
               roomType={roomType}
               planks={planks}
               selectedPlank={selectedPlank}
-              onSelectPlank={setSelectedPlank}
+              onSelectPlank={(p) => {
+                setSelectedPlank(p);
+                if (p) {
+                  setSelectedWallIndex(null);
+                  setSelectedVertexIndex(null);
+                }
+              }}
               onVertexDrag={roomType === "custom" ? handleVertexDrag : undefined}
+              selectedVertexIndex={selectedVertexIndex}
+              setSelectedVertexIndex={(idx) => {
+                setSelectedVertexIndex(idx);
+                if (idx !== null) {
+                  setSelectedWallIndex(null);
+                  setSelectedPlank(null);
+                  setCustomEditMode("vertices");
+                }
+              }}
+              selectedWallIndex={selectedWallIndex}
+              setSelectedWallIndex={(idx) => {
+                setSelectedWallIndex(idx);
+                if (idx !== null) {
+                  setSelectedVertexIndex(null);
+                  setSelectedPlank(null);
+                  setCustomEditMode("walls");
+                }
+              }}
               stageRef={stageRef}
             />
 
-            {/* Selected Plank Details Widget */}
+            {/* Selected Item Details Widget */}
             {selectedPlank ? (
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5 flex flex-col md:flex-row items-center gap-6 animate-fade-in shadow-inner">
                 {/* Metadata Column */}
@@ -590,9 +733,171 @@ export default function Home() {
                   </button>
                 </div>
               </div>
+            ) : selectedWallIndex !== null ? (
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5 flex flex-col md:flex-row items-center gap-6 animate-fade-in shadow-inner w-full">
+                <div className="flex flex-col gap-2 flex-1 min-w-[200px]">
+                  <div>
+                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
+                      Geselecteerde Muur
+                    </span>
+                    <span className="text-sm font-extrabold text-slate-800">
+                      Muur <span className="font-mono text-blue-600 font-extrabold">{selectedWallIndex + 1}</span>
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="flex flex-col bg-white p-2 rounded-xl border border-slate-100 shadow-sm col-span-2">
+                      <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Verbinding</span>
+                      <span className="font-semibold text-slate-700 mt-0.5">
+                        Hoek {selectedWallIndex + 1} → Hoek {selectedWallIndex + 2 === room.vertices.length ? 1 : selectedWallIndex + 2}
+                      </span>
+                    </div>
+                    <div className="flex flex-col bg-white p-2 rounded-xl border border-slate-100 shadow-sm">
+                      <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Van (X, Y)</span>
+                      <span className="font-mono font-medium text-slate-700 mt-0.5">
+                        {Math.round(room.vertices[selectedWallIndex][0])}, {Math.round(room.vertices[selectedWallIndex][1])} mm
+                      </span>
+                    </div>
+                    <div className="flex flex-col bg-white p-2 rounded-xl border border-slate-100 shadow-sm">
+                      <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Naar (X, Y)</span>
+                      <span className="font-mono font-medium text-slate-700 mt-0.5">
+                        {Math.round(room.vertices[selectedWallIndex + 1][0])}, {Math.round(room.vertices[selectedWallIndex + 1][1])} mm
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2 bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex-2 w-full md:w-auto">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                    Muur Lengte Aanpassen (mm)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      value={Math.round(
+                        (() => {
+                          const p1 = room.vertices[selectedWallIndex];
+                          const p2 = room.vertices[selectedWallIndex + 1];
+                          if (!p1 || !p2) return 0;
+                          const dx = p2[0] - p1[0];
+                          const dy = p2[1] - p1[1];
+                          return Math.sqrt(dx * dx + dy * dy);
+                        })()
+                      )}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (roomType === "rectangular") {
+                          if (selectedWallIndex === 0 || selectedWallIndex === 2) {
+                            handleRectWidthChange(val);
+                          } else {
+                            handleRectHeightChange(val);
+                          }
+                        } else {
+                          handleWallLengthChange(selectedWallIndex, val);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white w-32"
+                    />
+                    <span className="text-xs text-slate-400 font-semibold">mm</span>
+                  </div>
+                  <span className="text-[9px] text-slate-400 mt-1 leading-relaxed">
+                    {roomType === "rectangular" 
+                      ? "Pas de lengte of breedte van de rechthoek aan."
+                      : "Wijzig de lengte van deze specifieke muur. De overige hoekpunten verschuiven mee."}
+                  </span>
+                </div>
+
+                <div className="flex justify-end gap-2 self-start md:self-auto">
+                  <button
+                    onClick={() => setSelectedWallIndex(null)}
+                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-800 text-xs font-bold transition-all shadow-sm"
+                  >
+                    Sluiten
+                  </button>
+                </div>
+              </div>
+            ) : selectedVertexIndex !== null ? (
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5 flex flex-col md:flex-row items-center gap-6 animate-fade-in shadow-inner w-full">
+                <div className="flex flex-col gap-2 flex-1 min-w-[200px]">
+                  <div>
+                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
+                      Geselecteerd Hoekpunt
+                    </span>
+                    <span className="text-sm font-extrabold text-slate-800">
+                      Hoekpunt <span className="font-mono text-blue-600 font-extrabold">#{selectedVertexIndex + 1}</span>
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="flex flex-col bg-white p-2 rounded-xl border border-slate-100 shadow-sm">
+                      <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">X-Coördinaat</span>
+                      <span className="font-mono font-bold text-slate-700 mt-0.5">
+                        {Math.round(room.vertices[selectedVertexIndex][0])} mm
+                      </span>
+                    </div>
+                    <div className="flex flex-col bg-white p-2 rounded-xl border border-slate-100 shadow-sm">
+                      <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Y-Coördinaat</span>
+                      <span className="font-mono font-bold text-slate-700 mt-0.5">
+                        {Math.round(room.vertices[selectedVertexIndex][1])} mm
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2 bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex-2 w-full md:w-auto">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                    Positie Aanpassen (mm)
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="relative">
+                      <input
+                        type="number"
+                        value={Math.round(room.vertices[selectedVertexIndex][0])}
+                        onChange={(e) => handleVertexChange(selectedVertexIndex, Number(e.target.value), room.vertices[selectedVertexIndex][1])}
+                        className="w-full pl-6 pr-2 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 focus:outline-none"
+                      />
+                      <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[9px] font-bold text-slate-400">X:</span>
+                    </div>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        value={Math.round(room.vertices[selectedVertexIndex][1])}
+                        onChange={(e) => handleVertexChange(selectedVertexIndex, room.vertices[selectedVertexIndex][0], Number(e.target.value))}
+                        className="w-full pl-6 pr-2 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 focus:outline-none"
+                      />
+                      <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[9px] font-bold text-slate-400">Y:</span>
+                    </div>
+                  </div>
+                  <span className="text-[9px] text-slate-400 mt-1 leading-relaxed">
+                    Pas de coördinaten van dit hoekpunt direct aan of versleep het punt op het canvas.
+                  </span>
+                </div>
+
+                <div className="flex justify-end gap-2 self-start md:self-auto">
+                  {roomType === "custom" && (
+                    <button
+                      onClick={() => {
+                        const idxToDelete = selectedVertexIndex;
+                        setSelectedVertexIndex(null);
+                        deleteVertex(idxToDelete);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold transition-all shadow-sm"
+                      title="Verwijder dit hoekpunt"
+                    >
+                      Verwijderen
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setSelectedVertexIndex(null)}
+                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-800 text-xs font-bold transition-all shadow-sm"
+                  >
+                    Sluiten
+                  </button>
+                </div>
+              </div>
             ) : (
               <div className="text-center py-2 text-[11px] text-slate-400 leading-none">
-                💡 Klik op een plank in de visualisatie om snijdetails en afmetingen te bekijken.
+                💡 Klik op een muur of hoekpunt om afmetingen te bekijken en direct aan te passen, of op een plank om snijdetails te zien.
               </div>
             )}
           </div>
